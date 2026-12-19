@@ -1,0 +1,77 @@
+
+name: Build PocketPal IPA for AltStore
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-26
+
+    env:
+      NODE_OPTIONS: --max-old-space-size=8192
+      PLUS_STORE_GATE: 'false'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.21.0'
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install
+
+      - name: Restore native assets
+        run: |
+          INIT_CWD="$GITHUB_WORKSPACE" \
+          node node_modules/react-native-enriched-markdown/postinstall.mjs
+
+      - name: Setup Metal Toolchain
+        run: |
+          xcrun -sdk iphoneos metal -v || \
+          xcodebuild -downloadComponent MetalToolchain
+
+      - name: Install CocoaPods
+        working-directory: ios
+        run: pod install
+
+      - name: Prepare iOS config
+        run: |
+          mkdir -p ios/Config
+          if [ ! -f ios/Config/Env.xcconfig ]; then
+            touch ios/Config/Env.xcconfig
+          fi
+
+      - name: Build iOS Release
+        run: |
+          xcodebuild \
+            -workspace ios/PocketPal.xcworkspace \
+            -scheme PocketPal \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R ios/build/Build/Products/Release-iphoneos/PocketPal.app Payload/
+          zip -r PocketPal-AltStore.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: PocketPal-AltStore-IPA
+          path: PocketPal-AltStore.ipa
+          retention-days: 7
